@@ -45,12 +45,21 @@ def _stem(word: str) -> str:
     return word
 
 
+def _key(word: str) -> str:
+    """Stem, then keep at most 6 characters: supplied/supplier -> 'suppli'."""
+    return _stem(word)[:6]
+
+
 def coverage(query_terms: list[str], text: str) -> float:
+    """Share of the question's content words that appear in the text. A word
+    counts as present if some word in the text starts with its key, so
+    'supplied' matches 'supplier' and 'steel' matches 'Steelworks'."""
     if not query_terms:
         return 0.0
-    chunk_terms = {_stem(w) for w in re.findall(r"[a-z0-9]+", text.lower())}
-    wanted = {_stem(t) for t in query_terms}
-    return len(wanted & chunk_terms) / len(wanted)
+    chunk_words = set(re.findall(r"[a-z0-9]+", text.lower()))
+    wanted = {_key(t) for t in query_terms}
+    present = sum(1 for key in wanted if any(word.startswith(key) for word in chunk_words))
+    return present / len(wanted)
 
 
 def search(conn, firm_id, client_id, query: str, document_id=None, limit: int = 8,

@@ -6,11 +6,12 @@ filters by BOTH firm_id and client_id.
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 
 from app.access import authorize_client
 from app.config import settings
 from app.db import connection
+from app.pages_render import render_page
 from app.security import current_user
 from app.uploads import UploadRejected, register_upload
 from app.worker.queue import retry_failed_job
@@ -173,3 +174,51 @@ def export_document(firm_id: UUID, client_id: UUID, document_id: UUID, user=Depe
         "pages": [dict(page) for page in pages],
         "extraction": extraction["data"] if extraction else None,
     }
+
+
+@router.get("/{document_id}/pages/{page_no}")
+def page_image(firm_id: UUID, client_id: UUID, document_id: UUID, page_no: int,
+               highlight: UUID | None = None, bbox: str | None = None, user=Depends(current_user)):
+    """The original page as PNG. `highlight` = a chunk id from a search hit or
+    citation; `bbox` = "x0,y0,x1,y1" in page coordinates (fields, rows, flags).
+    Both are looked up / applied only inside this firm + client + document."""
+    boxes = []
+    with connection() as conn:
+        authorize_client(conn, user["id"], firm_id, client_id, "view")
+        document = conn.execute(
+            """
+            SELECT d.mime_type, b.data, p.width, p.height, p.rotation
+            FROM documents d
+            JOIN document_blobs b ON b.document_id = d.id
+            JOIN pages p ON p.document_id = d.id AND p.page_no = %s
+            WHERE d.id = %s AND d.firm_id = %s AND d.client_id = %s
+            """,
+            (page_no, document_id, firm_id, client_id),
+        ).fetchone()
+        if document is None:
+            raise HTTPException(404, "Not found")
+        if highlight is not None:
+            chunk = conn.execute(
+                """
+                SELECT bbox FROM chunks
+                WHERE id = %s AND document_id = %s AND firm_id = %s AND client_id = %s AND page_no = %s
+                """,
+                (highlight, document_id, firm_id, client_id, page_no),
+            ).fetchone()
+            if chunk is None:
+                raise HTTPException(404, "Not found")
+            if chunk["bbox"]:
+                boxes.append(list(chunk["bbox"]))
+    if bbox:
+        try:
+            values = [float(v) for v in bbox.split(",")]
+        except ValueError:
+            raise HTTPException(400, "bbox must be x0,y0,x1,y1") from None
+        if len(values) != 4:
+            raise HTTPException(400, "bbox must be x0,y0,x1,y1")
+        boxes.append(values)
+
+    png = render_page(bytes(document["data"]), document["mime_type"], page_no, document["width"],
+                      document["height"], document["rotation"], settings.preview_dpi, boxes)
+    return Response(content=png, media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=300"})

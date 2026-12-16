@@ -1,0 +1,92 @@
+"""Chat: questions and evidence-backed answers inside one client workspace.
+
+A chat session belongs to one user AND one firm AND one client. Opening
+another client starts a new session; a session id from another workspace is
+refused (404), so one client's chat context can never be reused in another.
+Each answer is computed from that workspace's evidence only; earlier turns
+are stored for display but are not sent to the model.
+"""
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel
+
+from app.access import authorize_client
+from app.db import connection
+from app.search.answer import answer_question
+from app.security import current_user
+
+router = APIRouter(prefix="/api/firms/{firm_id}/clients/{client_id}/chat", tags=["chat"])
+
+
+class ChatBody(BaseModel):
+    question: str
+    session_id: UUID | None = None
+    document_id: UUID | None = None   # None = all Ready documents in the workspace
+
+
+def _session(conn, session_id, user_id, firm_id, client_id):
+    row = conn.execute(
+        """
+        SELECT id FROM chat_sessions
+        WHERE id = %s AND user_id = %s AND firm_id = %s AND client_id = %s
+        """,
+        (session_id, user_id, firm_id, client_id),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, "Not found")
+    return row["id"]
+
+
+@router.post("")
+def ask(firm_id: UUID, client_id: UUID, body: ChatBody, user=Depends(current_user)):
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(400, "Question is empty")
+    if len(question) > 1000:
+        raise HTTPException(400, "Question is too long (1000 characters at most)")
+
+    with connection() as conn:
+        authorize_client(conn, user["id"], firm_id, client_id, "chat")
+        if body.session_id is not None:
+            session_id = _session(conn, body.session_id, user["id"], firm_id, client_id)
+        else:
+            session_id = conn.execute(
+                "INSERT INTO chat_sessions (user_id, firm_id, client_id) VALUES (%s, %s, %s) RETURNING id",
+                (user["id"], firm_id, client_id),
+            ).fetchone()["id"]
+        if body.document_id is not None:
+            owned = conn.execute(
+                "SELECT 1 FROM documents WHERE id = %s AND firm_id = %s AND client_id = %s",
+                (body.document_id, firm_id, client_id),
+            ).fetchone()
+            if owned is None:
+                raise HTTPException(404, "Not found")
+        conn.commit()
+
+    # Answering may call the model for several seconds: no transaction is
+    # held open meanwhile.
+    with connection() as conn:
+        answer = answer_question(conn, firm_id, client_id, question, document_id=body.document_id)
+
+    with connection() as conn:
+        conn.execute("INSERT INTO chat_messages (session_id, role, content) VALUES (%s, 'user', %s)",
+                     (session_id, Jsonb({"question": question,
+                                         "document_id": str(body.document_id) if body.document_id else None})))
+        conn.execute("INSERT INTO chat_messages (session_id, role, content) VALUES (%s, 'assistant', %s)",
+                     (session_id, Jsonb(answer)))
+    return {"session_id": str(session_id), **answer}
+
+
+@router.get("/sessions/{session_id}")
+def history(firm_id: UUID, client_id: UUID, session_id: UUID, user=Depends(current_user)):
+    with connection() as conn:
+        authorize_client(conn, user["id"], firm_id, client_id, "chat")
+        _session(conn, session_id, user["id"], firm_id, client_id)
+        rows = conn.execute(
+            "SELECT role, content, created_at FROM chat_messages WHERE session_id = %s ORDER BY created_at, id",
+            (session_id,),
+        ).fetchall()
+    return [{"role": r["role"], "content": r["content"], "created_at": r["created_at"].isoformat()} for r in rows]
