@@ -1,0 +1,30 @@
+# Render Blueprint: one free Docker web service.
+# Secrets are NOT stored here: they are marked sync: false, so Render asks
+# for their values in the dashboard when the Blueprint is created.
+services:
+  - type: web
+    name: practice-desk
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL          # Neon connection string (pgvector enabled)
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: RUN_WORKER
+        value: "true"
+      - key: FIRM_CONCURRENCY_CAP
+        value: "1"
+      - key: OCR_DPI
+        value: "200"
+      - key: PREVIEW_DPI
+        value: "110"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
