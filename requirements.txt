@@ -1,0 +1,18 @@
+# Web
+fastapi==0.168.1
+uvicorn==0.58.0
+python-multipart==0.0.34
+Jinja2==3.1.6
+# Database
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+pgvector==0.5.1
+# Extraction
+pymupdf==2.2
+pytesseract==0.3.13
+pillow==13.0.0
+# Search (local embeddings, ONNX on CPU)
+fastembed==0.10.0
+# LLM calls (Gemini REST) and config
+httpx==0.29.0
+python-dotenv==1.2.4

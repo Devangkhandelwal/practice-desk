@@ -1,0 +1,10 @@
+# Source files: always LF, so scripts run unchanged in the Linux container.
+* text=auto eol=lf
+
+# Documents and images are binary. Never convert line endings in them:
+# that would change their bytes (and their SHA-256, which dedup relies on).
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+fixtures/** binary

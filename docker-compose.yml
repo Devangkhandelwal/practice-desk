@@ -1,0 +1,11 @@
+# Local Postgres with pgvector, used for development and the test suite.
+# The deployed demo uses Neon instead (DATABASE_URL in .env / Render).
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: desk
+      POSTGRES_PASSWORD: desk
+      POSTGRES_DB: desk
+    ports:
+      - "5433:5432"
