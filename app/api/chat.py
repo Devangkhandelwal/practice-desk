@@ -124,7 +124,7 @@ def history(firm_id: UUID, client_id: UUID, session_id: UUID, user=Depends(curre
         authorize_client(conn, user["id"], firm_id, client_id, "chat")
         _session(conn, session_id, user["id"], firm_id, client_id)
         rows = conn.execute(
-            "SELECT role, content, created_at FROM chat_messages WHERE session_id = %s ORDER BY created_at, id",
+            "SELECT role, content, created_at FROM chat_messages WHERE session_id = %s ORDER BY seq",
             (session_id,),
         ).fetchall()
     return [{"role": r["role"], "content": r["content"], "created_at": r["created_at"].isoformat()} for r in rows]
