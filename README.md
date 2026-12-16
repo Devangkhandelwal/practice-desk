@@ -9,7 +9,8 @@ evidence-backed questions. Every answer cites the exact document and page.
 
 ## Live demo
 
-- URL: _not deployed yet_
+- URL: https://practice-desk-wtg4.onrender.com (health check: `/healthz`)
+- The web UI is not built yet; the JSON API under `/api` is live.
 - The demo runs on Render's free tier. **After 15 minutes without traffic the
   service sleeps; the first request then takes about 30–60 seconds to wake it
   (cold start).** Uploads queued while it slept are processed after it wakes:
@@ -81,14 +82,14 @@ so never point `TEST_DATABASE_URL` at a real database.
 | 2 | Agreement question answered from a later clause with exact clause + page; one query correctly unanswered | not done |
 | 3 | Upload while querying; new doc becomes searchable; duplicate upload gives no duplicate hit; bad file fails without disruption | partly: upload, dedup, failure isolation and retry work in the API (tests); search not built yet |
 | 4 | Evaluation with ≥6 repeatable checks, a limitation, a repeat-query reuse check | not done |
-| 5 | Two firms, ≥2 clients in one firm, steel question in Juniper vs Meridian, denial for unassigned member and other firm, one firm queries while another uploads | partly: tenancy and access denial (403/404) work and are tested; chat not built yet |
+| 5 | Two firms, ≥2 clients in one firm, steel question in Juniper vs Meridian, denial for unassigned member and other firm, one firm queries while another uploads | partly: tenancy and access denial (403/404) work, are tested, and were checked on the live URL; chat not built yet |
 
 ### Submit these items
 
 | Deliverable | Status |
 |---|---|
-| Live demo link | not done |
-| Public GitHub repository | not done |
+| Live demo link | partly: deployed on Render with the API and demo accounts; UI not built yet |
+| Public GitHub repository | done: https://github.com/Devangkhandelwal/practice-desk |
 | HLD/ folder | not done |
 | LLD/ folder | not done |
 | Evidence and evaluation (EVALUATION.md, IMPLEMENTATION_NOTES.md, tests) | partly: 23 automated tests for tenancy, upload and jobs |
