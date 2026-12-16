@@ -283,6 +283,16 @@ def _extractive_answer(question: str, by_id: dict) -> dict:
                 conflicts.append({"passages": [source_id, passage_id],
                                   "explanation": f"Passage {passage_id} is {hit['relation'].replace('_', ' ')} "
                                                  f"passage {source_id}; read them together."})
+    # Role questions: list every party passage as printed (seller, manufacturer,
+    # registrant, ...), each with its own citation. These passages state the
+    # role explicitly, so listing them involves no inference.
+    party_ids = [i for i, h in by_id.items() if h["kind"] == "party" and i not in cited]
+    if party_ids:
+        lines.append("Parties as printed in the documents:")
+        for passage_id in party_ids:
+            hit = by_id[passage_id]
+            lines.append(f"- {hit['text']} ({hit['filename']}, page {hit['page']}) [{passage_id}]")
+            cited.append(passage_id)
     lines.append("(Extractive answer: the language model was not used for this reply.)")
     return {"found": True, "answer": "\n".join(lines), "cited": cited, "conflicts": conflicts}
 
