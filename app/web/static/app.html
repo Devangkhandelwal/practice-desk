@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Practice Desk</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <strong class="brand">Practice Desk</strong>
+    <div class="context">
+      <label>Firm <select id="firm-select"></select></label>
+      <label>Client workspace <select id="client-select"></select></label>
+      <span id="role-badge" class="badge"></span>
+    </div>
+    <nav>
+      <button id="open-admin" class="link" hidden>Firm settings</button>
+      <button id="open-metrics" class="link">Metrics</button>
+      <span id="user-email" class="muted"></span>
+      <button id="logout" class="link">Sign out</button>
+    </nav>
+  </header>
+
+  <div id="active-banner" class="banner"></div>
+
+  <main class="layout" id="workspace" hidden>
+    <section class="panel" id="documents-panel">
+      <h2>Documents</h2>
+      <form id="upload-form">
+        <input type="file" id="file-input" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
+        <label class="small"><input type="checkbox" id="simulate-failure"> Simulate a transient indexing failure (demo)</label>
+        <button type="submit">Upload</button>
+      </form>
+      <p class="muted small">PDF, PNG or JPEG · up to 20 MB and 60 pages per file · 50 PDFs per workspace · 20 files per upload.</p>
+      <div id="upload-results"></div>
+      <table class="docs">
+        <thead><tr><th>File</th><th>Status</th><th></th></tr></thead>
+        <tbody id="documents-body"></tbody>
+      </table>
+    </section>
+
+    <section class="panel" id="chat-panel">
+      <h2>Ask about this client's documents</h2>
+      <div class="chat-scope">
+        <label>Scope <select id="scope-select"><option value="">All Ready documents</option></select></label>
+        <button id="new-chat" class="link">New chat</button>
+      </div>
+      <div id="chat-log" class="chat-log"></div>
+      <form id="chat-form">
+        <textarea id="question" rows="2" placeholder="e.g. What is the claim deadline for a delayed temperature-controlled shipment?" required></textarea>
+        <button type="submit">Ask</button>
+      </form>
+    </section>
+
+    <section class="panel" id="inspector-panel">
+      <h2>Inspect extraction</h2>
+      <p class="muted" id="inspector-empty">Choose "Inspect" on a Ready or Failed document.</p>
+      <div id="inspector" hidden></div>
+    </section>
+  </main>
+
+  <p id="no-workspace" class="muted center" hidden>You have no client workspace yet.
+    A firm owner or admin can create one under "Firm settings".</p>
+
+  <dialog id="viewer">
+    <div class="dialog-head"><strong id="viewer-title"></strong><button class="link" id="viewer-close">Close</button></div>
+    <p id="viewer-caption" class="small"></p>
+    <div class="viewer-body"><img id="viewer-image" alt="Original page with the cited region highlighted"></div>
+  </dialog>
+
+  <dialog id="admin">
+    <div class="dialog-head"><strong>Firm settings</strong><button class="link" id="admin-close">Close</button></div>
+    <div id="admin-body"></div>
+  </dialog>
+
+  <dialog id="metrics">
+    <div class="dialog-head"><strong>Metrics (all firms, aggregate only)</strong><button class="link" id="metrics-close">Close</button></div>
+    <pre id="metrics-body"></pre>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Practice Desk · Sign in</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="auth">
+  <main class="auth-card">
+    <h1>Practice Desk</h1>
+    <p class="muted">Document intelligence for accounting practices.</p>
+
+    <section id="login-panel">
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <label>Email <input name="email" type="email" required autocomplete="username"></label>
+        <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+        <button type="submit">Sign in</button>
+      </form>
+      <p class="muted">New practice? <a href="#" id="show-signup">Create a one-person firm</a></p>
+    </section>
+
+    <section id="signup-panel" hidden>
+      <h2>Create your practice</h2>
+      <p class="muted">Signing up always creates a new firm that you own. To join an existing
+        firm, ask its owner or admin to add you.</p>
+      <form id="signup-form">
+        <label>Firm name <input name="firm_name" required></label>
+        <label>Email <input name="email" type="email" required autocomplete="username"></label>
+        <label>Password (8+ characters) <input name="password" type="password" minlength="8" required
+               autocomplete="new-password"></label>
+        <button type="submit">Create firm</button>
+      </form>
+      <p class="muted"><a href="#" id="show-login">Back to sign in</a></p>
+    </section>
+
+    <p id="auth-error" class="error" role="alert"></p>
+    <p class="muted small">The demo runs on a free tier: after 15 idle minutes the first request
+      can take 30–60 seconds while the server wakes up.</p>
+  </main>
+  <script src="/static/login.js"></script>
+</body>
+</html>

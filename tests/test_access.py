@@ -148,3 +148,11 @@ def test_owner_invites_and_assigns_an_accountant(seeded, make_client):
     asha = login(make_client(), "asha@ledgerline.demo")
     assert asha.post(f"/api/firms/{firm_id}/members",
                      json={"email": "x@y.demo", "role": "accountant"}).status_code == 403
+
+
+def test_pages_are_served_and_app_requires_a_session(make_client):
+    anonymous = make_client()
+    assert anonymous.get("/login").status_code == 200
+    response = anonymous.get("/app", follow_redirects=False)
+    assert response.status_code in (302, 307) and response.headers["location"] == "/login"
+    assert anonymous.get("/static/app.js").status_code == 200

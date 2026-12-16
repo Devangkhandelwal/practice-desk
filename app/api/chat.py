@@ -16,6 +16,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from app.access import authorize_client
+from app.config import settings
 from app.db import connection
 from app.search.answer import answer_question, gather_evidence
 from app.search.cache import cache_key, current_index_version, evidence_cache
@@ -86,9 +87,21 @@ def ask(firm_id: UUID, client_id: UUID, body: ChatBody, user=Depends(current_use
         cache_info.update({"key": key[:12], "index_version": index_version})
 
     # 2. The answer (may call the model for several seconds): no database
-    #    connection or transaction is held meanwhile.
-    answer = answer_question(None, firm_id, client_id, question, document_id=body.document_id,
-                             evidence=evidence)
+    #    connection or transaction is held meanwhile. The final answer is
+    #    cached under the same key plus the answer model, so a repeated
+    #    question skips the model too; a new index_version still invalidates it.
+    answer_key = f"answer:{key}:{settings.gemini_model if settings.llm_enabled else 'extractive'}"
+    cached_answer = None if body.no_cache else evidence_cache.get(answer_key)
+    if cached_answer is not None and cache_info["status"] == "hit":
+        answer = copy.deepcopy(cached_answer[0])
+        cache_info["answer_reused"] = True
+    else:
+        answer = answer_question(None, firm_id, client_id, question, document_id=body.document_id,
+                                 evidence=evidence)
+        if answer.get("mode") != "extractive" or not settings.llm_enabled:
+            # Do not keep a fallback answer when the model was merely down.
+            evidence_cache.put(answer_key, copy.deepcopy(answer))
+        cache_info["answer_reused"] = False
     answer["cache"] = cache_info
 
     # 3. Record timing and history.
