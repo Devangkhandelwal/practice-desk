@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, chat, documents, firms, search
+from app.api import auth, chat, documents, firms, metrics, search
 from app.config import APP_VERSION, settings
 from app.db import close_pool, init_pool
 from app.logging_setup import setup_logging
@@ -42,6 +42,7 @@ app.include_router(firms.router)
 app.include_router(documents.router)
 app.include_router(search.router)
 app.include_router(chat.router)
+app.include_router(metrics.router)
 
 
 @app.get("/healthz")

@@ -7,6 +7,8 @@ Each answer is computed from that workspace's evidence only; earlier turns
 are stored for display but are not sent to the model.
 """
 
+import copy
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,7 +17,8 @@ from pydantic import BaseModel
 
 from app.access import authorize_client
 from app.db import connection
-from app.search.answer import answer_question
+from app.search.answer import answer_question, gather_evidence
+from app.search.cache import cache_key, current_index_version, evidence_cache
 from app.security import current_user
 
 router = APIRouter(prefix="/api/firms/{firm_id}/clients/{client_id}/chat", tags=["chat"])
@@ -25,6 +28,7 @@ class ChatBody(BaseModel):
     question: str
     session_id: UUID | None = None
     document_id: UUID | None = None   # None = all Ready documents in the workspace
+    no_cache: bool = False            # force a fresh retrieval (shown as cache "bypass")
 
 
 def _session(conn, session_id, user_id, firm_id, client_id):
@@ -66,12 +70,33 @@ def ask(firm_id: UUID, client_id: UUID, body: ChatBody, user=Depends(current_use
                 raise HTTPException(404, "Not found")
         conn.commit()
 
-    # Answering may call the model for several seconds: no transaction is
-    # held open meanwhile.
+    # 1. Evidence (database work, possibly from the cache).
+    started = time.monotonic()
     with connection() as conn:
-        answer = answer_question(conn, firm_id, client_id, question, document_id=body.document_id)
+        index_version = current_index_version(conn, firm_id, client_id)
+        key = cache_key(firm_id, client_id, question, body.document_id, index_version)
+        cached = None if body.no_cache else evidence_cache.get(key)
+        if cached is not None:
+            evidence, age = copy.deepcopy(cached[0]), cached[1]
+            cache_info = {"status": "hit", "age_seconds": round(age, 1)}
+        else:
+            evidence = gather_evidence(conn, firm_id, client_id, question, body.document_id)
+            evidence_cache.put(key, copy.deepcopy(evidence))
+            cache_info = {"status": "bypass" if body.no_cache else "miss"}
+        cache_info.update({"key": key[:12], "index_version": index_version})
 
+    # 2. The answer (may call the model for several seconds): no database
+    #    connection or transaction is held meanwhile.
+    answer = answer_question(None, firm_id, client_id, question, document_id=body.document_id,
+                             evidence=evidence)
+    answer["cache"] = cache_info
+
+    # 3. Record timing and history.
     with connection() as conn:
+        conn.execute(
+            "INSERT INTO query_timings (firm_id, cache, duration_ms) VALUES (%s, %s, %s)",
+            (firm_id, cache_info["status"], int((time.monotonic() - started) * 1000)),
+        )
         conn.execute("INSERT INTO chat_messages (session_id, role, content) VALUES (%s, 'user', %s)",
                      (session_id, Jsonb({"question": question,
                                          "document_id": str(body.document_id) if body.document_id else None})))
