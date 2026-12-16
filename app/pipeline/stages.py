@@ -12,12 +12,14 @@ import json
 
 from app.pipeline.errors import TransientError
 from app.pipeline.extract import extract_document
+from app.pipeline.ocr import TesseractOcr
+from app.pipeline.vision import build_vision
 from app.worker.queue import ClaimedJob
 
 
 def get_ocr():
-    """The OCR engine, or None if it is not available (slice 3 adds it)."""
-    return None
+    """Tesseract OCR, with the Gemini vision re-read when it is configured."""
+    return TesseractOcr(vision=build_vision())
 
 # ------------------------------------------------------------- extraction
 

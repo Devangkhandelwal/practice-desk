@@ -113,14 +113,15 @@ class Source:
         self.page_no = page_no
         self.page_source = page_source   # "text" | "ocr" | "vision"
 
-    def value(self, value, bbox, anchor: str, **extra) -> dict:
+    def value(self, value, bbox, anchor: str, origin: str | None = None, **extra) -> dict:
+        """origin: where the words came from if known ("text", "ocr", "vision")."""
         result = {
             "value": value,
             "document_id": self.document_id,
             "page": self.page_no,
             "bbox": round_box(bbox),
             "anchor": anchor,
-            "source": self.page_source,
+            "source": origin or self.page_source,
         }
         result.update(extra)
         return result
@@ -267,7 +268,8 @@ def extract_structure(pages: list[dict], document_id: str) -> dict:
                         if item is not None:
                             line_items.append(item)
                             item_row_lines.add(id(row["_line"]))
-            _collect_parties(block, source, parties)
+
+        _collect_parties(page["blocks"], source, parties)
 
         for block in page["blocks"]:
             for line in block.lines:
@@ -281,7 +283,7 @@ def extract_structure(pages: list[dict], document_id: str) -> dict:
                     if pair is None:
                         continue
                     label, value = pair
-                    labelled.setdefault(label, source.value(value, cell.bbox, cell.text))
+                    labelled.setdefault(label, source.value(value, cell.bbox, cell.text, origin=cell.origin))
                     already = any(r["value"] == value for r in references)
                     if any(word in label for word in REFERENCE_LABELS) and not already:
                         references.append(source.value(value, cell.bbox, cell.text, label=label))
@@ -299,6 +301,9 @@ def extract_structure(pages: list[dict], document_id: str) -> dict:
                    "total": None, "line_items": []}
     warnings = _check_totals(invoice["line_items"], summary_lines, pages, document_id)
     warnings += _check_row_arithmetic(invoice["line_items"])
+
+    for party in parties.values():
+        party.pop("_has_lines", None)
 
     return {
         "document_type": document_type,
@@ -412,49 +417,68 @@ def _collect_summary(line: Line, source: Source, summary_lines: list) -> None:
                                       label=label.strip(" :|").strip()))
 
 
-def _collect_parties(block: Block, source: Source, parties: dict) -> None:
-    """Party sections: a heading such as 'SUPPLIER / BILLED FROM' followed by
-    lines in the same column. Inline labels such as 'Manufacturer: X'
-    anywhere create a party too."""
-    if block.kind == "columns":
-        column_lists = block.columns
-    else:
-        column_lists = [[cell for line in block.lines for cell in line.cells]]
+def _collect_parties(blocks: list[Block], source: Source, parties: dict) -> None:
+    """Party sections on one page.
 
-    for cells in column_lists:
-        role = None
-        for cell in cells:
-            text = cell.text.strip()
-            if is_heading(text):
-                role = _role_for_heading(text)
-                continue
-            pair = _label_value(text)
-            if pair is not None:
-                label, value = pair
-                for inline_role, words in INLINE_PARTY_LABELS:
-                    if any(re.search(rf"\b{re.escape(w)}\b", label) for w in words):
-                        party = parties.setdefault(inline_role, _empty_party(inline_role))
-                        if party["name"] is None:
-                            party["name"] = source.value(value, cell.bbox, text)
-            if role is None:
-                continue
-            party = parties.setdefault(role, _empty_party(role))
-            if pair is not None:
-                label, value = pair
-                if "gstin" in label or "gst no" in label or "gst number" in label:
-                    if party["gstin"] is None:
-                        compact = value.replace(" ", "")
-                        party["gstin"] = source.value(compact, cell.bbox, text,
-                                                      format_valid=bool(GSTIN_FORMAT.match(compact)))
-                elif label in NAME_LABELS or label.endswith(" name") and "trade" not in label:
-                    if party["name"] is None:
-                        party["name"] = source.value(value, cell.bbox, text)
-                elif "trade name" in label:
-                    party.setdefault("trade_name", source.value(value, cell.bbox, text))
-            elif party["name"] is None and not party["_has_lines"]:
-                # First plain line under the heading: the party's name.
-                party["name"] = source.value(text, cell.bbox, text)
-            party["_has_lines"] = True
+    A heading such as 'SUPPLIER / BILLED FROM' opens a section for a role.
+    The section covers the cells below it whose left edge is at or right of
+    the heading's left edge (side-by-side boxes have one heading each), until
+    another heading line or a table. Headings are tracked across blocks
+    because on scans the heading often sits in its own block.
+    Inline labels such as 'Manufacturer: X' anywhere create a party too.
+    """
+    headings: list[tuple[float, str | None]] = []     # (left x of heading, role)
+    for block in blocks:
+        if block.kind == "table":
+            headings = []
+            continue
+        for line in block.lines:
+            heading_cells = [cell for cell in line.cells if is_heading(cell.text)]
+            if heading_cells:
+                headings = sorted((cell.bbox[0], _role_for_heading(cell.text)) for cell in heading_cells)
+            for cell in line.cells:
+                if cell in heading_cells:
+                    continue
+                _read_party_cell(cell, _role_at(headings, cell.bbox[0]), source, parties)
+
+
+def _role_at(headings, x: float, tolerance: float = 10.0) -> str | None:
+    role = None
+    for heading_x, heading_role in headings:
+        if heading_x <= x + tolerance:
+            role = heading_role
+    return role
+
+
+def _read_party_cell(cell: Cell, role: str | None, source: Source, parties: dict) -> None:
+    text = cell.text.strip()
+    pair = _label_value(text)
+    if pair is not None:
+        label, value = pair
+        for inline_role, words in INLINE_PARTY_LABELS:
+            if any(re.search(rf"\b{re.escape(w)}\b", label) for w in words):
+                party = parties.setdefault(inline_role, _empty_party(inline_role))
+                if party["name"] is None:
+                    party["name"] = source.value(value, cell.bbox, text, origin=cell.origin)
+    if role is None:
+        return
+    party = parties.setdefault(role, _empty_party(role))
+    if pair is not None:
+        label, value = pair
+        if "gstin" in label or "gst no" in label or "gst number" in label:
+            if party["gstin"] is None:
+                compact = value.replace(" ", "")
+                party["gstin"] = source.value(compact, cell.bbox, text, origin=cell.origin,
+                                              format_valid=bool(GSTIN_FORMAT.match(compact)))
+        elif label in NAME_LABELS or (label.endswith(" name") and "trade" not in label):
+            if party["name"] is None:
+                party["name"] = source.value(value, cell.bbox, text, origin=cell.origin)
+        elif "trade name" in label:
+            party.setdefault("trade_name", source.value(value, cell.bbox, text, origin=cell.origin))
+    elif party["name"] is None and not party["_has_lines"]:
+        # First plain line under the heading: the party's name.
+        party["name"] = source.value(text, cell.bbox, text, origin=cell.origin)
+    party["_has_lines"] = True
 
 
 def _empty_party(role: str) -> dict:

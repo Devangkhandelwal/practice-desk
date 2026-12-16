@@ -36,7 +36,8 @@ def looks_like_amount(text: str) -> bool:
 class Word:
     text: str
     bbox: Box
-    confidence: float | None = None   # OCR confidence 0-100; None for text layer
+    confidence: float | None = None   # OCR confidence 0-100; None for text layer / vision
+    origin: str = "text"              # "text" (PDF text layer) | "ocr" | "vision"
 
 
 @dataclass
@@ -57,6 +58,15 @@ class Cell:
         if not values:
             return None
         return min(values)
+
+    @property
+    def origin(self) -> str:
+        """'vision' if any word was re-read by the vision model, else the
+        origin of the words (text layer or OCR)."""
+        origins = {w.origin for w in self.words}
+        if "vision" in origins:
+            return "vision"
+        return self.words[0].origin
 
 
 @dataclass
@@ -157,9 +167,17 @@ def split_cells(line: Line) -> list[Cell]:
 # ------------------------------------------------------------ bands/blocks
 
 
+def _shape(line: Line) -> str:
+    """One cell (paragraph line), two cells (side-by-side boxes or
+    label/value), or many cells (table row)."""
+    if len(line.cells) >= 3:
+        return "many"
+    return "two" if len(line.cells) == 2 else "one"
+
+
 def group_bands(lines: list[Line]) -> list[list[Line]]:
     """Split lines into bands at large vertical gaps or a change of shape
-    (many cells per line vs one or two)."""
+    (one cell per line, two cells, or many)."""
     bands: list[list[Line]] = []
     for line in lines:
         if not bands:
@@ -167,12 +185,12 @@ def group_bands(lines: list[Line]) -> list[list[Line]]:
             continue
         previous = bands[-1][-1]
         gap = line.bbox[1] - previous.bbox[3]
-        wide_now = len(line.cells) >= 3
-        wide_before = len(previous.cells) >= 3
+        shape_now = _shape(line)
+        shape_before = _shape(previous)
         # Table rows (and a table header above its first row) are often
         # spaced further apart than lines of a paragraph.
-        factor = 3.0 if (wide_now and wide_before) else 1.8
-        if gap > max(previous.height, line.height) * factor or wide_now != wide_before:
+        factor = 3.0 if (shape_now == shape_before == "many") else 1.8
+        if gap > max(previous.height, line.height) * factor or shape_now != shape_before:
             bands.append([line])
         else:
             bands[-1].append(line)

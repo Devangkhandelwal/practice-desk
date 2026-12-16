@@ -37,6 +37,7 @@ class Settings:
     vision_enabled: bool
     gemini_model: str
     gemini_timeout_seconds: int
+    vision_budget_seconds: float   # total vision time allowed per document
 
     # Input limits (documented in the README).
     max_file_bytes: int
@@ -70,6 +71,7 @@ def load_settings() -> Settings:
         vision_enabled=_bool("VISION_ENABLED", True),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
         gemini_timeout_seconds=_int("GEMINI_TIMEOUT_SECONDS", 15),
+        vision_budget_seconds=float(os.environ.get("VISION_BUDGET_SECONDS", "60")),
         max_file_bytes=_int("MAX_FILE_BYTES", 20 * 1024 * 1024),
         max_pdf_pages=_int("MAX_PDF_PAGES", 60),
         max_pdfs_per_workspace=_int("MAX_PDFS_PER_WORKSPACE", 50),
