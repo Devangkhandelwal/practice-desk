@@ -10,6 +10,8 @@ save_*:    writes the result and advances the job in ONE transaction, so the
 
 import json
 
+from app.pipeline.chunking import build_chunks
+from app.pipeline.embed import embed_passages
 from app.pipeline.errors import TransientError
 from app.pipeline.extract import extract_document
 from app.pipeline.ocr import TesseractOcr
@@ -59,17 +61,50 @@ def save_extraction(conn, job: ClaimedJob, result: dict) -> None:
 
 
 def compute_indexing(conn, job: ClaimedJob) -> dict:
-    """Placeholder for slice 2. Slice 5 adds chunking and embeddings."""
+    """Chunk the extracted pages and embed every chunk (local model)."""
     if job.simulate_transient_failure and job.attempts == 1:
         # Demo path: the first indexing attempt fails, the retry succeeds.
         raise TransientError("Simulated transient failure during indexing (demo switch)")
-    return {"chunks": []}
+    pages = conn.execute(
+        """
+        SELECT p.page_no, p.blocks FROM pages p JOIN documents d ON d.id = p.document_id
+        WHERE p.document_id = %s AND d.firm_id = %s AND d.client_id = %s ORDER BY p.page_no
+        """,
+        (job.document_id, job.firm_id, job.client_id),
+    ).fetchall()
+    extraction = conn.execute(
+        "SELECT data FROM extractions WHERE document_id = %s", (job.document_id,)
+    ).fetchone()
+    filename = conn.execute("SELECT filename FROM documents WHERE id = %s",
+                            (job.document_id,)).fetchone()["filename"]
+    chunks = build_chunks([dict(p) for p in pages], extraction["data"] if extraction else {})
+    # The filename and section are embedded with the text, so a question that
+    # names the document or the section can match it.
+    texts = [f"{filename} | {c['section'] or ''}\n{c['text']}" for c in chunks]
+    vectors = embed_passages(texts) if texts else []
+    for chunk, vector in zip(chunks, vectors):
+        chunk["embedding"] = vector
+    return {"chunks": chunks}
 
 
 def save_indexing(conn, job: ClaimedJob, result: dict) -> None:
-    # Document becomes searchable and the workspace index version moves on,
-    # in the same transaction. Any cached search for this workspace now has
-    # an old index_version in its key and will not be served.
+    # Replace this document's chunks as a whole, in the same transaction that
+    # marks it Ready: searches see either none of its chunks or all of them,
+    # never a half-built index.
+    conn.execute("DELETE FROM chunks WHERE document_id = %s", (job.document_id,))
+    for chunk in result["chunks"]:
+        conn.execute(
+            """
+            INSERT INTO chunks (document_id, firm_id, client_id, page_no, ord, kind, section, text,
+                                bbox, embedding, dedupe_key)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (job.document_id, job.firm_id, job.client_id, chunk["page_no"], chunk["ord"], chunk["kind"],
+             chunk["section"], chunk["text"], chunk["bbox"], chunk["embedding"], chunk["dedupe_key"]),
+        )
+    # Document becomes searchable and the workspace index version moves on.
+    # Any cached search for this workspace now has an old index_version in
+    # its key and will not be served.
     conn.execute(
         "UPDATE documents SET status = 'ready', ready_at = now() WHERE id = %s",
         (job.document_id,),

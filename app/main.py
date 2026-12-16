@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import auth, documents, firms
+from app.api import auth, documents, firms, search
 from app.config import APP_VERSION, settings
 from app.db import close_pool, init_pool
 from app.logging_setup import setup_logging
@@ -40,6 +40,7 @@ app = FastAPI(title="Practice Desk", lifespan=lifespan)
 app.include_router(auth.router)
 app.include_router(firms.router)
 app.include_router(documents.router)
+app.include_router(search.router)
 
 
 @app.get("/healthz")
