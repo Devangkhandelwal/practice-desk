@@ -205,3 +205,26 @@ def test_per_firm_cap_lets_another_firm_go_first(seeded, make_client):
         third = claim_next_job(conn, firm_concurrency_cap=1, lease_seconds=600)
     assert {first.firm_id, second.firm_id} == {firm_a, firm_b}
     assert third is None   # Firm A is at its cap, Firm B has nothing else queued
+
+
+def test_json_export_has_transcription_fields_rows_and_sources(seeded, make_client):
+    firm_id, client_id = _workspace(seeded)
+    owner = login(make_client(), "owner@ledgerline.demo")
+    [result] = _upload(owner, firm_id, client_id, ("invoice.pdf", fixture_bytes(TEXT_INVOICE)))
+    run_until_empty()
+
+    export = owner.get(f"/api/firms/{firm_id}/clients/{client_id}/documents/"
+                       f"{result['document_id']}/export")
+    assert export.status_code == 200
+    body = export.json()
+    assert body["pages"][0]["page_no"] == 1
+    assert "Dock labels | 3 | 1,240.00 | 3,720.00" in body["pages"][0]["transcription"]
+    invoice = body["extraction"]["invoice"]
+    assert invoice["total"]["value"] == 11890.0
+    assert invoice["total"]["document_id"] == result["document_id"]
+    assert len(invoice["line_items"]) == 3 and len(invoice["line_items"][0]["bbox"]) == 4
+
+    # Export is workspace-scoped like everything else.
+    _, meridian_id = _workspace(seeded, client="Meridian Venue Works")
+    assert owner.get(f"/api/firms/{firm_id}/clients/{meridian_id}/documents/"
+                     f"{result['document_id']}/export").status_code == 404

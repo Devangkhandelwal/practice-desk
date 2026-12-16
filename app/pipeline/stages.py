@@ -8,52 +8,23 @@ save_*:    writes the result and advances the job in ONE transaction, so the
            crash or retry never duplicates output.
 """
 
-import io
 import json
 
-import pymupdf
-from PIL import Image
-
-from app.pipeline.errors import PermanentError, TransientError
+from app.pipeline.errors import TransientError
+from app.pipeline.extract import extract_document
 from app.worker.queue import ClaimedJob
+
+
+def get_ocr():
+    """The OCR engine, or None if it is not available (slice 3 adds it)."""
+    return None
 
 # ------------------------------------------------------------- extraction
 
 
 def compute_extraction(job: ClaimedJob, data: bytes, mime_type: str) -> dict:
-    """Placeholder for slice 2: proves the file opens and reads the text layer.
-
-    Slice 3 replaces this with the full extractor (reading order, tables,
-    invoice fields, OCR).
-    """
-    pages = []
-    if mime_type == "application/pdf":
-        try:
-            doc = pymupdf.open(stream=data, filetype="pdf")
-        except Exception as error:
-            raise PermanentError(f"Could not open PDF: {error}") from error
-        with doc:
-            if doc.page_count == 0:
-                raise PermanentError("PDF has no pages")
-            for index, page in enumerate(doc):
-                pages.append({
-                    "page_no": index + 1,
-                    "width": page.rect.width,
-                    "height": page.rect.height,
-                    "source": "text",
-                    "transcription": page.get_text("text", sort=True),
-                })
-    else:
-        try:
-            with Image.open(io.BytesIO(data)) as image:
-                image.load()
-                width, height = image.size
-        except Exception as error:
-            raise PermanentError(f"Could not read image: {error}") from error
-        pages.append({"page_no": 1, "width": width, "height": height, "source": "ocr",
-                      "transcription": ""})
-    return {"pages": pages, "extraction": {"fields": {}, "tables": [], "warnings": [],
-                                           "review_flags": []}}
+    """Full extraction: pages in reading order, tables, fields, warnings."""
+    return extract_document(data, mime_type, document_id=job.document_id, ocr=get_ocr())
 
 
 def save_extraction(conn, job: ClaimedJob, result: dict) -> None:
@@ -62,11 +33,12 @@ def save_extraction(conn, job: ClaimedJob, result: dict) -> None:
     for page in result["pages"]:
         conn.execute(
             """
-            INSERT INTO pages (document_id, page_no, width, height, source, transcription)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            INSERT INTO pages (document_id, page_no, width, height, source, rotation,
+                               transcription, blocks)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (job.document_id, page["page_no"], page["width"], page["height"], page["source"],
-             page["transcription"]),
+             page.get("rotation", 0), page["transcription"], json.dumps(page["blocks"])),
         )
     conn.execute(
         """
