@@ -91,3 +91,6 @@ def load_settings() -> Settings:
 
 
 settings = load_settings()
+
+# The git commit of this build: set by Render at runtime, "dev" locally.
+APP_VERSION = (os.environ.get("RENDER_GIT_COMMIT") or "dev")[:7]

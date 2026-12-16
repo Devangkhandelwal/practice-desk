@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api import auth, documents, firms
-from app.config import settings
+from app.config import APP_VERSION, settings
 from app.db import close_pool, init_pool
 from app.logging_setup import setup_logging
 from app.migrate import run_migrations
@@ -44,4 +44,6 @@ app.include_router(documents.router)
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True}
+    # The commit this instance runs (Render sets RENDER_GIT_COMMIT), so a
+    # deploy can be verified from outside.
+    return {"ok": True, "version": APP_VERSION}

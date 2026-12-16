@@ -12,7 +12,7 @@ import logging
 import threading
 import time
 
-from app.config import settings
+from app.config import APP_VERSION, settings
 from app.db import connection
 from app.pipeline import stages
 from app.pipeline.errors import PermanentError
@@ -96,7 +96,8 @@ def run_once() -> str | None:
         job = claim_next_job(conn, settings.firm_concurrency_cap, settings.job_lease_seconds)
     if job is None:
         return None
-    log.info("job %s claimed: stage=%s attempt=%s", job.job_id, job.stage, job.attempts)
+    log.info("job %s claimed by version %s: stage=%s attempt=%s",
+             job.job_id, APP_VERSION, job.stage, job.attempts)
     return process_job(job)
 
 
@@ -112,7 +113,7 @@ def run_until_empty(max_jobs: int = 1000) -> list[str]:
 
 
 def worker_loop(stop_event: threading.Event) -> None:
-    log.info("worker started")
+    log.info("worker started (version %s)", APP_VERSION)
     while not stop_event.is_set():
         try:
             outcome = run_once()
