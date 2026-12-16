@@ -27,4 +27,9 @@ storage/
 .DS_Store
 Thumbs.db
 
+# The official brief: never committed
 docs/UBI_SDE_Practice_Desk_Assignment.pdf
+
+# Output of scripts/live_demo.py (local record of a live run)
+live_demo_transcript.txt
+

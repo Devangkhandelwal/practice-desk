@@ -34,3 +34,61 @@ the pytest suite (`python -m pytest -q`), which CI-style asserts them.
 | 13 | Repeat-query reuse, then invalidation when a new document is Ready | 'What is the claim deadline for a delayed temperature-controlled shipment?' asked 4 times in Cedar; a new document uploaded between ask 2 and 3, Ready before ask 4 | miss, hit, hit (new document still processing: old evidence still complete), miss (index_version +1) | miss, hit, hit, miss; index_version 2 -> 3 | PASS |  |
 | 14 | Client link denied across firms and to unassigned members | citation link to a Juniper Transit page, opened by 4 different users | assigned 200; unassigned member of the same firm 403; other firm 404 (existence not revealed) | assigned accountant (asha): 200; unassigned member, same firm (meera): 403; member of another firm (Northpeak owner): 404; Northpeak owner, own firm id + Juniper client id: 404 | PASS |  |
 <!-- AUTO-EVAL:END -->
+
+## Live run (model and vision on)
+
+`DEMO_PASSWORD=… python -m scripts.live_demo https://practice-desk-wtg4.onrender.com`
+against deployed commit `d952880` (Render free tier, Neon, Gemini
+`gemini-3.5-flash-lite`). Observed results, summarised from the transcript:
+
+| # | Input | Expected | Observed | Result |
+|---|---|---|---|---|
+| L1 | Text invoice + scanned PNG uploaded to Juniper Transit | ids returned at once; rows, totals; handwriting represented | both accepted at once as `queued`; scan went `processing/extraction → processing/indexing → ready`. Text: 3 rows, total 11,890.00, no warning. Scan: 3 rows (OCR, with boxes), printed total 3,250.00, warning "rows give 3,240.00 (difference 10.00). Not corrected." Handwritten "Recheck freight" + scribble: vision read "Recheck freight", OCR read "Recheck freight =\)/V\…"; word counts differ, so both kept with `needs_review = true` | PASS |
+| L2 | Asked "What GSTIN is listed for the timber supplier?" while the scan was still queued | answer from Ready documents only | "05DEMOX0205T1ZX" for Cedarline Timber Company, cited to the timber scan page 1 (GSTIN re-read by vision; OCR alone reads `OS…`) | PASS |
+| L3 | "What is the claim deadline for a delayed temperature-controlled shipment? Does the service notice state a different deadline…?" (Cedar) | 14 calendar days, page 13 §13.2; Section 01's 30 days shown as overridden; notice gives no deadline | "within 14 calendar days after the scheduled delivery date [E2]… The service notice does not state a filing deadline…"; conflict listed: "Section 01 sets a 30-calendar-day deadline… Schedule C (Section 13.2) overrides this"; citations: notice p1, agreement p13 §13.2, agreement p1 §1.2 | PASS |
+| L4 | Same question again | reuse | `cache: hit`, answer reused, 1.3 s (first ask 10.1 s) | PASS |
+| L5 | "What is the penalty for cancelling the agreement early?" | Not found | "Not found in the indexed documents." (evidence gate, 1.6 s, no model call) | PASS |
+| L6 | Same scanned PNG uploaded again | no duplicate | `duplicate = true`, same id; the "Receipt rolls" row appears once in search | PASS |
+| L7 | Corrupted PDF + a valid PDF in one batch | bad file fails at extraction, other unaffected | corrupted: `failed` at `extraction` after 1 attempt ("Could not open PDF"); other: `ready` | PASS |
+| L8 | Upload with "simulate a transient indexing failure" | fail once, retry, succeed | `processing/indexing#1 → processing/indexing#2 → ready` | PASS |
+| L9 | Steel question in Juniper (asha) and Meridian (ravi), separate sessions | different answers, roles separate | Juniper: "Northforge Steelworks supplied the steel and manufactured it… No GSTIN is printed for the manufacturer" (seller GSTIN 05DEMOX0441J1ZX cited separately). Meridian: "Rivetlane Metals Distribution supplied the steel, Arcbeam Rolling Works manufactured it, and the GSTIN printed for the manufacturer on its registration document is 05DEMOX0105A1ZX (no GSTIN is printed for the manufacturer on the distributor invoice)", citing the invoice and the registration scan separately | PASS |
+| L10 | "Who supplied our steel stock, timber and safety shoes? What GSTIN is listed for the timber supplier?" (Juniper) | three suppliers; timber GSTIN | Northforge Steelworks, Cedarline Timber Company, Dockstep Industrial Footwear; 05DEMOX0205T1ZX | PASS |
+| L11 | Juniper page link opened by asha / meera / Northpeak owner | 200 / 403 / 404 | 200 / 403 / 404; meera's chat in Juniper 403 | PASS |
+| L12 | Northpeak (other firm) upload of a 2-page scan while Ledgerline asked questions | queries unaffected | Northpeak document was `processing` during the Ledgerline questions, which answered in 9–13 s; it then became `ready` | PASS |
+| L13 | "What is the printed total on the Quartz Paper Co. invoice and does it match the rows?" right after the scan became Ready | total and mismatch | **First attempt: the model call failed transiently and the extractive fallback answered with the seller passage only (weak).** Re-asked: "printed total 3,250.00 … does not match the rows; the extracted figures give 3,240.00, difference 10.00", citing the warning | PARTIAL |
+
+### How reuse works and how outdated results are avoided
+
+The evidence for a question (and the final answer) is cached under
+`firm + client + normalised question + scope + index_version + embedding model
++ retrieval version (+ answer model)`. Each reply reports `cache: hit | miss |
+bypass`. When any document in the workspace becomes Ready, the same
+transaction that publishes its chunks increments the workspace's
+`index_version`, so every older key stops matching: check 13 above shows
+`miss, hit, hit (new document still processing), miss` with index_version 2 → 3.
+Entries also expire after 10 minutes and at most 256 are kept (LRU). Fallback
+answers produced while the model is down are not cached.
+
+### Failures and notes
+
+- **L13 (partial):** when the model is unavailable, the extractive fallback
+  quotes the best sentence of the top passage. That is safe (it is cited and
+  labelled "extractive") but weak for numeric questions, where the warning or
+  summary line is more useful than the top-ranked passage.
+- The scanned PNG's handwriting was read by the vision model, but its word
+  count differed from OCR (the scribble), so it stays `needs_review` instead of
+  being merged — the intended behaviour, but it means the note is shown as
+  "Recheck freight" only in the flag, not in the transcription.
+- On the 0.1-CPU free tier, a 2-page scan takes several minutes; see HLD
+  section 10.
+
+### One limitation to address next
+
+**A labelled question set for the evidence gate and the extractive fallback.**
+The "Not found" gate is calibrated on 12 questions; it separates the demo's
+answerable and unanswerable questions with margin (union coverage ≥ 0.50 vs
+≤ 0.33), but that is not enough to trust on new document types. Next step:
+~100 labelled questions across invoices, registers and agreements, measuring
+gate precision/recall and the extractive fallback's answer quality, and
+letting the fallback prefer structured evidence (totals, warnings, party
+passages) for numeric and role questions.
