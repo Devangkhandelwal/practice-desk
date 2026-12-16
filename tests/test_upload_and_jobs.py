@@ -228,3 +228,29 @@ def test_json_export_has_transcription_fields_rows_and_sources(seeded, make_clie
     _, meridian_id = _workspace(seeded, client="Meridian Venue Works")
     assert owner.get(f"/api/firms/{firm_id}/clients/{meridian_id}/documents/"
                      f"{result['document_id']}/export").status_code == 404
+
+
+def test_finishing_documents_comes_before_starting_new_ones(seeded, make_client):
+    firm_id, client_id = _workspace(seeded)
+    owner = login(make_client(), "owner@ledgerline.demo")
+    _upload(owner, firm_id, client_id, ("a.pdf", fixture_bytes(TEXT_INVOICE)),
+            ("b.png", fixture_bytes(SCANNED_PNG)))
+    from app.worker.runner import run_once
+    assert run_once() == "succeeded"                 # extraction of a.pdf
+    with connection() as conn:
+        next_job = claim_next_job(conn, firm_concurrency_cap=1, lease_seconds=60)
+    assert next_job.stage == "indexing"              # finish a.pdf before starting b.png
+
+
+def test_heartbeat_extends_the_lease_only_for_the_owner(seeded, make_client):
+    from app.worker.queue import extend_lease
+    firm_id, client_id = _workspace(seeded)
+    owner = login(make_client(), "owner@ledgerline.demo")
+    _upload(owner, firm_id, client_id, ("a.pdf", fixture_bytes(TEXT_INVOICE)))
+    with connection() as conn:
+        job = claim_next_job(conn, firm_concurrency_cap=1, lease_seconds=1)
+        assert extend_lease(conn, job, 300) is True
+        lease_left = conn.execute("SELECT locked_until - now() > interval '200 seconds' AS ok FROM jobs").fetchone()
+        assert lease_left["ok"]
+        conn.execute("UPDATE jobs SET attempts = attempts + 1")     # someone else re-claimed it
+        assert extend_lease(conn, job, 300) is False

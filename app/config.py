@@ -51,6 +51,7 @@ class Settings:
     worker_poll_seconds: float
     firm_concurrency_cap: int      # running jobs allowed per firm at once
     job_lease_seconds: int
+    heartbeat_seconds: int         # lease is extended this often while a job runs
     retry_base_seconds: int        # backoff = base * 2^(attempt-1)
 
     # OCR.
@@ -80,7 +81,8 @@ def load_settings() -> Settings:
         run_worker=_bool("RUN_WORKER", True),
         worker_poll_seconds=float(os.environ.get("WORKER_POLL_SECONDS", "1.0")),
         firm_concurrency_cap=_int("FIRM_CONCURRENCY_CAP", 1),
-        job_lease_seconds=_int("JOB_LEASE_SECONDS", 600),
+        job_lease_seconds=_int("JOB_LEASE_SECONDS", 120),
+        heartbeat_seconds=_int("HEARTBEAT_SECONDS", 30),
         retry_base_seconds=_int("RETRY_BASE_SECONDS", 5),
         tesseract_cmd=os.environ.get("TESSERACT_CMD", "tesseract"),
         ocr_dpi=_int("OCR_DPI", 200),

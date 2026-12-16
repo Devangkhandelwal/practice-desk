@@ -59,7 +59,11 @@ def claim_next_job(conn, firm_concurrency_cap: int, lease_seconds: int) -> Claim
                       AND r.status = 'running'
                       AND r.locked_until >= now()
                   ) < %(cap)s
-            ORDER BY f.last_served_at NULLS FIRST, j.next_run_at, j.created_at
+            -- Fair across firms first; then finish documents already
+            -- extracted (indexing) before starting new ones.
+            ORDER BY f.last_served_at NULLS FIRST,
+                     CASE WHEN j.stage = 'indexing' THEN 0 ELSE 1 END,
+                     j.next_run_at, j.created_at
             LIMIT 1
             FOR UPDATE OF j SKIP LOCKED
             """,
@@ -97,6 +101,19 @@ def claim_next_job(conn, firm_concurrency_cap: int, lease_seconds: int) -> Claim
         max_attempts=job["max_attempts"],
         simulate_transient_failure=job["simulate_transient_failure"],
     )
+
+
+def extend_lease(conn, job: ClaimedJob, lease_seconds: int) -> bool:
+    """Heartbeat: push the lease forward while the job is still ours.
+    Returns False if another worker has taken the job (fencing)."""
+    updated = conn.execute(
+        """
+        UPDATE jobs SET locked_until = now() + make_interval(secs => %s)
+        WHERE id = %s AND status = 'running' AND attempts = %s
+        """,
+        (lease_seconds, job.job_id, job.attempts),
+    )
+    return updated.rowcount == 1
 
 
 def advance_stage(conn, job: ClaimedJob) -> bool:

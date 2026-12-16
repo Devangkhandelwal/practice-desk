@@ -16,7 +16,7 @@ from app.config import APP_VERSION, settings
 from app.db import connection
 from app.pipeline import stages
 from app.pipeline.errors import PermanentError
-from app.worker.queue import ClaimedJob, advance_stage, claim_next_job, record_failure
+from app.worker.queue import ClaimedJob, advance_stage, claim_next_job, extend_lease, record_failure
 
 log = logging.getLogger("worker")
 
@@ -43,8 +43,42 @@ def _record_timing(conn, job: ClaimedJob, outcome: str, started: float) -> None:
     )
 
 
+class _Heartbeat:
+    """Extends the job's lease every HEARTBEAT_SECONDS while it runs, so the
+    lease can be short: if the process dies, the job is reclaimable after
+    one lease period instead of a long fixed timeout."""
+
+    def __init__(self, job: ClaimedJob):
+        self.job = job
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, name=f"heartbeat-{job.job_id[:8]}", daemon=True)
+
+    def _run(self):
+        while not self.stop.wait(settings.heartbeat_seconds):
+            try:
+                with connection() as conn:
+                    if not extend_lease(conn, self.job, settings.job_lease_seconds):
+                        log.warning("job %s: lease lost during work", self.job.job_id)
+                        return
+            except Exception:   # noqa: BLE001 - a missed beat is not fatal
+                log.warning("job %s: heartbeat failed", self.job.job_id)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join(timeout=5)
+
+
 def process_job(job: ClaimedJob) -> str:
     """Run the job's current stage. Returns the outcome for logging/tests."""
+    with _Heartbeat(job):
+        return _process(job)
+
+
+def _process(job: ClaimedJob) -> str:
     started = time.monotonic()
     try:
         if job.stage == "extraction":

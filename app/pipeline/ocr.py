@@ -149,8 +149,11 @@ class TesseractOcr:
     def _upright(self, image: Image.Image):
         """Return (rotation applied in degrees, upright image, tesseract data).
 
-        Two corrections: a quarter-turn (OSD), then a small deskew angle
-        measured from the text lines themselves.
+        1. Quarter turn: OSD. If OSD suggests a turn with low confidence, the
+           candidates are compared on a half-size copy (a cheap, relative check).
+        2. Full-size OCR of the chosen orientation.
+        3. Skew measured from that pass; only if the page is tilted is it
+           straightened and OCRed again. A straight page costs one full pass.
         """
         suggested, confidence = 0, 0.0
         try:
@@ -159,18 +162,18 @@ class TesseractOcr:
         except pytesseract.TesseractError:
             pass   # too little text for OSD: assume upright
 
-        candidates = [0] if suggested == 0 else [suggested]
+        rotation = suggested
         if suggested != 0 and confidence < OSD_TRUSTED_CONFIDENCE:
-            candidates = [0, suggested]
+            small = image.resize((max(1, image.width // 2), max(1, image.height // 2)))
+            scores = {}
+            for candidate in (0, suggested):
+                rotated = small.rotate(-candidate, expand=True) if candidate else small
+                scores[candidate] = _readability(
+                    pytesseract.image_to_data(rotated, output_type=pytesseract.Output.DICT))
+            rotation = max(scores, key=scores.get)
 
-        best = None
-        for rotation in candidates:
-            rotated = image.rotate(-rotation, expand=True) if rotation else image
-            data = pytesseract.image_to_data(rotated, output_type=pytesseract.Output.DICT)
-            score = _readability(data)
-            if best is None or score > best[0]:
-                best = (score, rotation, rotated, data)
-        _, rotation, upright, data = best
+        upright = image.rotate(-rotation, expand=True) if rotation else image
+        data = pytesseract.image_to_data(upright, output_type=pytesseract.Output.DICT)
 
         skew = _skew_degrees(data)
         if abs(skew) >= MIN_DESKEW_DEGREES:
