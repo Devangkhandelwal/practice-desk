@@ -11,6 +11,10 @@ process jobs deterministically, one step at a time.
 import os
 
 # Must be set before any app module is imported (settings are read once).
+# The default below is a DISPOSABLE, LOCAL-ONLY test database: the pgvector
+# container from docker-compose.yml on localhost:5433. "desk:desk" is not a
+# real credential and does not open anything outside your machine. The tests
+# drop and recreate its schema, so never point TEST_DATABASE_URL at Neon.
 os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql://desk:desk@localhost:5433/desk"
 )
